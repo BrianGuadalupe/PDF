@@ -1,0 +1,18 @@
+version: "3.9"
+
+services:
+  pdf-toolkit:
+    build: .
+    ports:
+      - "8080:8080"
+    env_file:
+      - .env
+    # For local development: mount your GCP Application Default Credentials
+    # Run: gcloud auth application-default login  (once, on your machine)
+    volumes:
+      - ${HOME}/.config/gcloud:/root/.config/gcloud:ro
+    environment:
+      - GOOGLE_APPLICATION_CREDENTIALS=/root/.config/gcloud/application_default_credentials.json
+      - DEBUG=true
+      - APP_BASE_URL=http://localhost:8080
+    restart: unless-stopped
