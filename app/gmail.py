@@ -4,6 +4,8 @@ import email as email_lib
 import email.mime.application
 import email.mime.multipart
 import email.mime.text
+import logging
+import re
 from typing import Annotated
 
 import httpx
@@ -13,11 +15,16 @@ from pydantic import BaseModel
 from .auth import require_auth
 from .config import Settings, get_settings
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/gmail")
 
 GMAIL_SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
 MAX_ATTACHMENT_MB = 20
 MAX_ATTACHMENT_BYTES = MAX_ATTACHMENT_MB * 1024 * 1024
+
+# RFC 5322 — basic format check (not exhaustive, full validation deferred to Gmail API)
+_EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 
 
 class SendResult(BaseModel):
@@ -45,20 +52,16 @@ def _build_mime(
     part["Content-Disposition"] = f'attachment; filename="{attachment_name}"'
     msg.attach(part)
 
-    raw = base64.urlsafe_b64encode(msg.as_bytes()).decode()
-    return raw
+    return base64.urlsafe_b64encode(msg.as_bytes()).decode()
 
 
 @router.post("/send", response_model=SendResult)
 async def gmail_send(
-    # Auth injected via dependency
     auth: Annotated[tuple[str, str], Depends(require_auth)],
     settings: Annotated[Settings, Depends(get_settings)],
-    # Form fields
     to: Annotated[str, Form(description="Comma-separated recipient addresses")],
     subject: Annotated[str, Form()],
     body: Annotated[str, Form()],
-    # PDF attachment
     attachment: Annotated[UploadFile, File(description="PDF file to attach")],
 ):
     """
@@ -67,20 +70,27 @@ async def gmail_send(
     """
     email_address, access_token = auth
 
-    # Validate recipients
+    # Parse and validate recipients
     recipients = [addr.strip() for addr in to.split(",") if addr.strip()]
     if not recipients:
         raise HTTPException(status_code=400, detail="At least one recipient required")
 
-    # Validate attachment size
+    invalid = [addr for addr in recipients if not _EMAIL_RE.match(addr)]
+    if invalid:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid email address(es): {', '.join(invalid)}",
+        )
+
+    # Validate attachment
     pdf_bytes = await attachment.read()
+    if not pdf_bytes:
+        raise HTTPException(status_code=400, detail="Attachment is empty")
     if len(pdf_bytes) > MAX_ATTACHMENT_BYTES:
         raise HTTPException(
             status_code=413,
             detail=f"Attachment too large ({len(pdf_bytes) // 1024 // 1024} MB). Maximum is {MAX_ATTACHMENT_MB} MB.",
         )
-    if not pdf_bytes:
-        raise HTTPException(status_code=400, detail="Attachment is empty")
 
     filename = attachment.filename or "document.pdf"
     if not filename.lower().endswith(".pdf"):
@@ -110,4 +120,5 @@ async def gmail_send(
             raise HTTPException(status_code=502, detail=f"Gmail API error: {resp.text[:300]}")
 
         data = resp.json()
+        logger.info("Email sent by %s to %s subject=%r", email_address, recipients, subject[:60])
         return SendResult(message_id=data["id"], thread_id=data["threadId"])

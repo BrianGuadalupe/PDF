@@ -1530,14 +1530,13 @@ function gmUpdateAttachInfo() {
   }
 }
 
-async function gmSend() {
+async function _gmSendCore() {
   const usesEditor = $('gm-src-editor').checked;
 
   // Resolve the file/bytes to send
   let fileToSend;
   if (usesEditor) {
     if (!editor.buf) { toast('Abre un PDF en el Editor primero', false); return; }
-    // Build a File from the in-memory buffer (uses edited version if saved, original otherwise)
     const name = editor.file ? editor.file.name : 'documento.pdf';
     fileToSend = new File([editor.buf], name, { type: 'application/pdf' });
   } else {
@@ -1552,33 +1551,33 @@ async function gmSend() {
   if (!to) { toast('Indica al menos un destinatario', false); return; }
   if (!subject) { toast('El asunto no puede estar vacío', false); return; }
 
-  await guardBtn('btn-gm-send', async () => {
-    const fd = new FormData();
-    fd.append('to', to);
-    fd.append('subject', subject);
-    fd.append('body', body);
-    fd.append('attachment', fileToSend, fileToSend.name);
+  const fd = new FormData();
+  fd.append('to', to);
+  fd.append('subject', subject);
+  fd.append('body', body);
+  fd.append('attachment', fileToSend, fileToSend.name);
 
-    const resp = await fetch('/gmail/send', { method: 'POST', body: fd });
-    if (resp.status === 401) {
-      toast('Sesión expirada. Vuelve a iniciar sesión.', false);
-      _authUser = null;
-      gmRefreshWall();
-      return;
-    }
-    if (!resp.ok) {
-      const err = await resp.json().catch(() => ({ detail: 'Error desconocido' }));
-      toast('Error al enviar: ' + err.detail, false);
-      return;
-    }
-    toast('✅ Correo enviado correctamente', true);
-    $('gm-to').value = '';
-    $('gm-subject').value = '';
-    $('gm-body').value = '';
-    _gmFile = null;
-    gmUpdateAttachInfo();
-  })();
+  const resp = await fetch('/gmail/send', { method: 'POST', body: fd });
+  if (resp.status === 401) {
+    toast('Sesión expirada. Vuelve a iniciar sesión.', false);
+    _authUser = null;
+    gmRefreshWall();
+    return;
+  }
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({ detail: 'Error desconocido' }));
+    toast('Error al enviar: ' + err.detail, false);
+    return;
+  }
+  toast('✅ Correo enviado correctamente', true);
+  $('gm-to').value = '';
+  $('gm-subject').value = '';
+  $('gm-body').value = '';
+  _gmFile = null;
+  gmUpdateAttachInfo();
 }
+// Consistent with edSave/mgMerge/spSplit: wraps the core fn once, button disabled during full operation
+const gmSend = guardBtn('btn-gm-send', _gmSendCore);
 
 function gmReset() {
   $('gm-to').value = '';

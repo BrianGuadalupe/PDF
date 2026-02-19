@@ -1,4 +1,5 @@
 """Document AI OCR endpoint — extracts text from scanned PDFs."""
+import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
@@ -8,6 +9,8 @@ from pydantic import BaseModel
 
 from .auth import require_auth
 from .config import Settings, get_settings
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/extract")
 
@@ -23,6 +26,20 @@ def _get_docai_client(location: str) -> documentai.DocumentProcessorServiceClien
         opts = ClientOptions(api_endpoint=f"{location}-documentai.googleapis.com")
         _docai_clients[location] = documentai.DocumentProcessorServiceClient(client_options=opts)
     return _docai_clients[location]
+
+
+def _extract_segments(full_text: str, text_segments: list) -> str:
+    """
+    Safely extract text from Document AI text_segments.
+    Guards against None indices and out-of-bounds slices.
+    """
+    parts: list[str] = []
+    for seg in text_segments:
+        start = seg.start_index if seg.start_index is not None else 0
+        end = seg.end_index if seg.end_index is not None else 0
+        if 0 <= start <= end <= len(full_text):
+            parts.append(full_text[start:end])
+    return "".join(parts)
 
 
 class PageText(BaseModel):
@@ -47,6 +64,8 @@ async def extract_ocr(
     Extract text from a scanned PDF using Google Document AI OCR.
     Returns text per page plus the full concatenated document text.
     """
+    email, _ = auth
+
     if not settings.docai_processor_id:
         raise HTTPException(
             status_code=503,
@@ -75,40 +94,39 @@ async def extract_ocr(
         client = _get_docai_client(settings.docai_location)
         result = client.process_document(request=request)
     except Exception as exc:
+        logger.error("Document AI error for user %s: %s", email, exc)
         raise HTTPException(status_code=502, detail=f"Document AI error: {exc}") from exc
 
     document = result.document
-    full_text = document.text
+    full_text = document.text or ""
 
     # Build per-page results
     pages: list[PageText] = []
     for i, page in enumerate(document.pages, start=1):
-        # Extract text for this page via page token offsets
-        page_tokens = page.tokens
-        if page_tokens:
-            segments = []
-            confidences = []
-            for token in page_tokens:
-                for seg in token.layout.text_anchor.text_segments:
-                    segments.append(full_text[seg.start_index : seg.end_index])
-                if token.layout.confidence:
-                    confidences.append(token.layout.confidence)
-            page_text = "".join(segments)
-            avg_confidence = sum(confidences) / len(confidences) if confidences else 0.0
+        if page.tokens:
+            segs: list[str] = []
+            confidences: list[float] = []
+            for token in page.tokens:
+                anchor = token.layout.text_anchor
+                if anchor and anchor.text_segments:
+                    segs.append(_extract_segments(full_text, anchor.text_segments))
+                conf = token.layout.confidence
+                if conf:
+                    confidences.append(float(conf))
+            page_text = "".join(segs)
+            avg_conf = sum(confidences) / len(confidences) if confidences else 0.0
         else:
-            # Fallback: use page-level text via paragraphs
-            para_texts = []
+            # Fallback: paragraph-level text
+            para_parts: list[str] = []
             for block in page.blocks:
                 for para in block.paragraphs:
-                    for seg in para.layout.text_anchor.text_segments:
-                        para_texts.append(full_text[seg.start_index : seg.end_index])
-            page_text = "".join(para_texts)
-            avg_confidence = 0.0
+                    anchor = para.layout.text_anchor
+                    if anchor and anchor.text_segments:
+                        para_parts.append(_extract_segments(full_text, anchor.text_segments))
+            page_text = "".join(para_parts)
+            avg_conf = 0.0
 
-        pages.append(PageText(page=i, text=page_text.strip(), confidence=round(avg_confidence, 3)))
+        pages.append(PageText(page=i, text=page_text.strip(), confidence=round(avg_conf, 3)))
 
-    return OcrResult(
-        pages=pages,
-        full_text=full_text.strip(),
-        page_count=len(pages),
-    )
+    logger.info("OCR complete for user=%s pages=%d chars=%d", email, len(pages), len(full_text))
+    return OcrResult(pages=pages, full_text=full_text.strip(), page_count=len(pages))
