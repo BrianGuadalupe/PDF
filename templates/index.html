@@ -263,6 +263,33 @@ nav button.on { background: var(--red-t); color: var(--red); }
 }
 .form-inp:focus { border-color: var(--red); }
 
+/* ═══ SCAN & RENAME ═══ */
+.sr-layout { display: grid; grid-template-columns: 1fr 280px; gap: 14px; margin-top: 14px; }
+.sr-viewport {
+  position: relative; overflow: auto; max-height: 65vh;
+  background: var(--warm-50); display: flex; justify-content: center;
+  align-items: flex-start; padding: 16px;
+  border-radius: var(--r); border: 1px solid var(--warm-100);
+}
+.sr-canvas-wrap { position: relative; display: inline-block; line-height: 0; }
+.sr-canvas-wrap canvas { display: block; }
+#sr-ov { position: absolute; top: 0; left: 0; z-index: 2; cursor: crosshair; user-select: none; }
+.sr-side { display: flex; flex-direction: column; gap: 10px; }
+.sr-pages-scroll { max-height: 52vh; overflow-y: auto; }
+.sr-page-item {
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 12px; border-bottom: 1px solid var(--warm-100);
+}
+.sr-page-item:last-child { border-bottom: none; }
+.sr-page-num { font-size: 10px; font-weight: 700; color: var(--warm-300); min-width: 26px; flex-shrink: 0; }
+.sr-page-inp {
+  flex: 1; min-width: 0; border: 1px solid transparent; border-radius: 5px;
+  padding: 3px 6px; font-size: 12px; font-family: var(--font); color: var(--black);
+  background: transparent; outline: none; transition: border-color var(--t);
+}
+.sr-page-inp:focus { border-color: var(--warm-200); background: var(--white); }
+.sr-page-inp.empty { color: var(--warm-300); }
+
 /* ═══ RESPONSIVE ═══ */
 @media (max-width: 768px) {
   .hdr { gap: 8px; padding: 0 12px; }
@@ -294,6 +321,7 @@ nav button.on { background: var(--red-t); color: var(--red); }
       <button class="on" data-t="mg" onclick="go('mg')">📎 Unir</button>
       <button data-t="sp" onclick="go('sp')">✂️ Dividir</button>
       <button data-t="rn" onclick="go('rn')">📝 Renombrar</button>
+      <button data-t="sr" onclick="go('sr')">🔍 Zona→Nombre</button>
       <button data-t="gm" onclick="go('gm')">📧 Gmail</button>
     </nav>
     <div class="hdr-badge" id="auth-badge">
@@ -398,6 +426,69 @@ nav button.on { background: var(--red-t); color: var(--red); }
     <div class="bottom-bar-info"><strong id="rn-count">0</strong> archivos</div>
     <button class="btn btn-out" onclick="rnClear()">Limpiar</button>
     <button class="btn btn-red" id="btn-rn-dl" onclick="rnDownload()">💾 Descargar</button>
+  </div>
+</div>
+
+<!-- ─── SCAN & RENAME ─── -->
+<div id="tab-sr" class="tab page" style="display:none">
+  <div class="page-h">
+    <h1>Zona → Nombre</h1>
+    <p>Sube un PDF de múltiples páginas (ej. 100 facturas). Dibuja un rectángulo sobre la zona que contiene el nombre o número. Cada página se descarga como PDF individual renombrado con lo que aparece en esa zona.</p>
+  </div>
+
+  <div id="sr-drop">
+    <div class="drop-zone" onclick="$('sr-inp').click()">
+      <div class="drop-zone-icon">🔍</div>
+      <h3>Arrastra tu PDF aquí o haz clic para seleccionar</h3>
+      <p>Cada página = un PDF · el nombre se extrae de la zona que marques con el ratón</p>
+    </div>
+    <input type="file" id="sr-inp" accept=".pdf">
+  </div>
+
+  <div id="sr-work" style="display:none">
+    <div class="sr-layout">
+
+      <!-- ─ Viewer ─ -->
+      <div>
+        <div class="card" style="padding:9px 12px;margin-bottom:10px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <button class="btn-sq" id="sr-prev" onclick="srPage(-1)">◀</button>
+          <span id="sr-pager" style="font-size:11px;color:var(--warm-400);min-width:60px;text-align:center">1 / 1</span>
+          <button class="btn-sq" id="sr-next" onclick="srPage(1)">▶</button>
+          <div style="width:1px;height:16px;background:var(--warm-100);margin:0 2px;flex-shrink:0"></div>
+          <span id="sr-hint" style="font-size:12px;color:var(--warm-400);flex:1">
+            🔲 Dibuja un rectángulo sobre la zona con el nombre o número de cada factura
+          </span>
+          <button class="btn btn-out" style="padding:5px 10px;font-size:12px" onclick="srClearSel()">Borrar zona</button>
+          <button class="btn btn-out" style="padding:5px 10px;font-size:12px" onclick="srClose()">✕ Cerrar</button>
+        </div>
+        <div id="sr-scanned-warn" style="display:none;padding:11px 14px;background:var(--red-soft);border:1px solid rgba(214,59,48,0.2);border-radius:var(--r);margin-bottom:10px;font-size:12.5px;color:var(--gray-600)">
+          <strong style="color:var(--red)">⚠ PDF escaneado detectado</strong> — Este PDF parece ser una imagen escaneada. La extracción de zona funciona con PDFs digitales que tienen texto seleccionable. Los nombres no se extraerán automáticamente.
+        </div>
+        <div class="sr-viewport" id="sr-viewport">
+          <div class="sr-canvas-wrap">
+            <canvas id="sr-cv"></canvas>
+            <canvas id="sr-ov"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <!-- ─ Sidebar ─ -->
+      <div class="sr-side">
+        <div class="card" style="padding:12px">
+          <div style="font-size:10px;font-weight:700;color:var(--warm-300);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:5px">Zona seleccionada</div>
+          <div id="sr-sel-info" style="font-size:12px;color:var(--warm-400)">Ninguna — dibuja un rectángulo en el PDF</div>
+        </div>
+        <div class="card" style="overflow:hidden">
+          <div style="padding:9px 12px;border-bottom:1px solid var(--warm-100);display:flex;justify-content:space-between;align-items:center">
+            <span style="font-size:12px;font-weight:600"><span id="sr-count">0</span> páginas</span>
+            <button class="btn-ghost" id="btn-sr-reextract" onclick="srReextractAll()" disabled style="font-size:11px">↻ Reextraer</button>
+          </div>
+          <div id="sr-pages-list" class="sr-pages-scroll"></div>
+        </div>
+        <button class="btn btn-red" id="btn-sr-dl" onclick="srDownload()" style="width:100%" disabled>💾 Descargar ZIP</button>
+      </div>
+
+    </div>
   </div>
 </div>
 
@@ -840,11 +931,329 @@ function rnDownload() {
 
 
 // ══════════════════════════════════════
+// SCAN & RENAME — per-page zone extraction
+// Workflow: load PDF → draw selection rect → extract text from that
+// region on every page → each page saved as individually named PDF → ZIP
+// ══════════════════════════════════════
+const sr = {
+  jsDoc: null,
+  pdfDocLib: null,
+  file: null,
+  buf: null,
+  page: 1,
+  totalPages: 0,
+  scale: 1.5,
+  drawing: false,
+  startX: 0,
+  startY: 0,
+  // Selection stored as fractions (0-1) of canvas dimensions (Y from top).
+  // Converted to PDF user-space at extraction time (Y from bottom).
+  selNorm: null,
+  names: [],          // string[], one per page (user-editable)
+};
+
+async function srLoad(files) {
+  const file = files[0];
+  $('sr-drop').style.display = 'none';
+  $('sr-work').style.display = 'block';
+
+  try {
+    const buf = await readFile(file);
+    if (sr.jsDoc) sr.jsDoc.destroy();
+    sr.file = file;
+    sr.buf = buf;
+    sr.jsDoc = await pdfjsLib.getDocument({ data: new Uint8Array(buf.slice(0)) }).promise;
+    sr.pdfDocLib = await PDFLib.PDFDocument.load(buf.slice(0), { ignoreEncryption: true });
+    sr.page = 1;
+    sr.totalPages = sr.jsDoc.numPages;
+    sr.selNorm = null;
+    sr.names = Array.from({ length: sr.totalPages }, (_, i) => `página-${i + 1}`);
+
+    // Scanned-PDF detection: check text volume on page 1
+    const p1 = await sr.jsDoc.getPage(1);
+    const c1 = await p1.getTextContent();
+    const t1 = c1.items.map(i => i.str).join('').trim();
+    $('sr-scanned-warn').style.display = t1.length < 20 ? 'block' : 'none';
+
+    $('sr-count').textContent = sr.totalPages;
+    $('btn-sr-dl').disabled = false;
+    $('sr-sel-info').textContent = 'Ninguna — dibuja un rectángulo en el PDF';
+    srRenderList();
+    await srRenderPage(1);
+  } catch (err) {
+    toast('Error al abrir el PDF: ' + err.message, false);
+    $('sr-drop').style.display = 'block';
+    $('sr-work').style.display = 'none';
+  }
+}
+
+async function srRenderPage(n) {
+  sr.page = n;
+  const page = await sr.jsDoc.getPage(n);
+  const container = $('sr-viewport');
+  const availW = container.clientWidth - 48;
+  const vp1 = page.getViewport({ scale: 1 });
+  sr.scale = Math.min(availW / vp1.width, 2.5);
+
+  const vp = page.getViewport({ scale: sr.scale });
+  const cv = $('sr-cv'), ctx = cv.getContext('2d');
+  cv.width = vp.width;
+  cv.height = vp.height;
+  await page.render({ canvasContext: ctx, viewport: vp }).promise;
+
+  const ov = $('sr-ov');
+  ov.width = vp.width;
+  ov.height = vp.height;
+  ov.style.width  = vp.width  + 'px';
+  ov.style.height = vp.height + 'px';
+
+  $('sr-pager').textContent = `${n} / ${sr.totalPages}`;
+  $('sr-prev').disabled = n <= 1;
+  $('sr-next').disabled = n >= sr.totalPages;
+
+  srDrawSelection();
+}
+
+function srDrawSelection() {
+  const ov = $('sr-ov');
+  if (!ov) return;
+  const ctx = ov.getContext('2d');
+  ctx.clearRect(0, 0, ov.width, ov.height);
+  if (!sr.selNorm) return;
+
+  const x = sr.selNorm.x * ov.width;
+  const y = sr.selNorm.y * ov.height;
+  const w = sr.selNorm.w * ov.width;
+  const h = sr.selNorm.h * ov.height;
+
+  ctx.fillStyle = 'rgba(214,59,48,0.08)';
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = 'rgba(214,59,48,0.85)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(x, y, w, h);
+
+  // Label badge
+  const label = 'zona';
+  const badgeW = 38, badgeH = 17;
+  ctx.fillStyle = 'rgba(214,59,48,0.9)';
+  ctx.beginPath();
+  ctx.roundRect(x, y - badgeH, badgeW, badgeH, 3);
+  ctx.fill();
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 10px Arial, sans-serif';
+  ctx.fillText(label, x + 5, y - 5);
+}
+
+function srInitEvents() {
+  const ov = $('sr-ov');
+  if (!ov) return;
+
+  ov.addEventListener('mousedown', e => {
+    if (!sr.jsDoc) return;
+    e.preventDefault();
+    const r = ov.getBoundingClientRect();
+    sr.drawing = true;
+    sr.startX = e.clientX - r.left;
+    sr.startY = e.clientY - r.top;
+  });
+
+  ov.addEventListener('mousemove', e => {
+    if (!sr.drawing) return;
+    const r = ov.getBoundingClientRect();
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    const sx = Math.min(sr.startX, x), sy = Math.min(sr.startY, y);
+    const sw = Math.abs(x - sr.startX), sh = Math.abs(y - sr.startY);
+
+    const ctx = ov.getContext('2d');
+    ctx.clearRect(0, 0, ov.width, ov.height);
+    ctx.fillStyle = 'rgba(214,59,48,0.08)';
+    ctx.fillRect(sx, sy, sw, sh);
+    ctx.strokeStyle = 'rgba(214,59,48,0.85)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 4]);
+    ctx.strokeRect(sx, sy, sw, sh);
+    ctx.setLineDash([]);
+  });
+
+  ov.addEventListener('mouseup', async e => {
+    if (!sr.drawing) return;
+    sr.drawing = false;
+    const r = ov.getBoundingClientRect();
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    const sx = Math.min(sr.startX, x), sy = Math.min(sr.startY, y);
+    const sw = Math.abs(x - sr.startX), sh = Math.abs(y - sr.startY);
+
+    if (sw < 5 || sh < 5) { srDrawSelection(); return; }
+
+    // Store as normalized fractions of canvas dimensions
+    sr.selNorm = {
+      x: sx / ov.width,  y: sy  / ov.height,
+      w: sw / ov.width,  h: sh  / ov.height,
+    };
+
+    srDrawSelection();
+    srUpdateSelInfo();
+    await srReextractAll();
+  });
+
+  ov.addEventListener('selectstart', e => e.preventDefault());
+}
+
+function srUpdateSelInfo() {
+  const el = $('sr-sel-info');
+  if (!sr.selNorm) { el.textContent = 'Ninguna — dibuja un rectángulo en el PDF'; return; }
+  const p = v => Math.round(v * 100);
+  el.textContent = `x ${p(sr.selNorm.x)}%, y ${p(sr.selNorm.y)}%, ${p(sr.selNorm.w)}% × ${p(sr.selNorm.h)}% de la página`;
+}
+
+// ── Core: extract text items that fall inside the selection zone ──
+async function srExtractPageName(pageNum) {
+  if (!sr.selNorm) return '';
+  const page = await sr.jsDoc.getPage(pageNum);
+  const vp1  = page.getViewport({ scale: 1 });   // PDF natural units
+
+  // Convert normalized selection (canvas, Y-from-top) → PDF user-space (Y-from-bottom)
+  const pdfLeft   = sr.selNorm.x * vp1.width;
+  const pdfRight  = (sr.selNorm.x + sr.selNorm.w) * vp1.width;
+  const pdfBottom = (1 - sr.selNorm.y - sr.selNorm.h) * vp1.height;
+  const pdfTop    = (1 - sr.selNorm.y) * vp1.height;
+
+  const content = await page.getTextContent();
+  const tokens  = [];
+
+  for (const item of content.items) {
+    if (!item.str.trim()) continue;
+    const tx = item.transform[4];          // x from left (PDF space)
+    const ty = item.transform[5];          // y from bottom (PDF space)
+    const tw = Math.abs(item.width || 0);
+
+    // Use horizontal center of the text item for the containment test
+    const txCenter = tx + tw / 2;
+
+    if (txCenter >= pdfLeft  && txCenter <= pdfRight &&
+        ty       >= pdfBottom && ty       <= pdfTop) {
+      tokens.push(item.str.trim());
+    }
+  }
+
+  const raw = tokens.join(' ').replace(/\s+/g, ' ').trim();
+  return raw ? srSanitize(raw) : '';
+}
+
+function srSanitize(str) {
+  return str
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ')   // invalid filename chars
+    .replace(/\s+/g, '_')
+    .replace(/[._]+$/, '')                      // trailing dots/underscores
+    .substring(0, 80)
+    || '';
+}
+
+// ── Extract names for every page using the current selection ──
+async function srReextractAll() {
+  if (!sr.selNorm || !sr.jsDoc) return;
+  $('btn-sr-reextract').disabled = true;
+  const hint = $('sr-hint');
+
+  for (let i = 1; i <= sr.totalPages; i++) {
+    hint.textContent = `Extrayendo texto… ${i} / ${sr.totalPages}`;
+    const name = await srExtractPageName(i);
+    sr.names[i - 1] = name || `página-${i}`;
+
+    // Live-update the editable input already in the list
+    const inp = document.querySelector(`[data-sr-page="${i}"]`);
+    if (inp) { inp.value = sr.names[i - 1]; inp.classList.toggle('empty', !name); }
+  }
+
+  hint.textContent = `✅ ${sr.totalPages} páginas listas. Puedes editar cualquier nombre antes de descargar.`;
+  $('btn-sr-reextract').disabled = false;
+}
+
+// ── Render the sidebar list of pages with editable filename inputs ──
+function srRenderList() {
+  const list = $('sr-pages-list');
+  list.innerHTML = '';
+  for (let i = 1; i <= sr.totalPages; i++) {
+    const name = sr.names[i - 1] || '';
+    const row  = document.createElement('div');
+    row.className = 'sr-page-item';
+    row.innerHTML =
+      `<span class="sr-page-num">${i}</span>` +
+      `<input class="sr-page-inp${name ? '' : ' empty'}" data-sr-page="${i}" ` +
+             `value="${esc(name)}" placeholder="página-${i}">`;
+    const inp = row.querySelector('input');
+    inp.addEventListener('input', () => {
+      sr.names[i - 1] = inp.value;
+      inp.classList.toggle('empty', !inp.value.trim());
+    });
+    list.appendChild(row);
+  }
+  $('btn-sr-reextract').disabled = !sr.selNorm;
+}
+
+// ── Split PDF and pack each page as a renamed PDF in a ZIP ──
+async function _srDownload() {
+  if (!sr.jsDoc || !sr.pdfDocLib) return;
+  const hint = $('sr-hint');
+  hint.textContent = 'Generando ZIP…';
+
+  const zip    = new JSZip();
+  const pdfDoc = await PDFLib.PDFDocument.load(sr.buf.slice(0));
+  const used   = {};   // deduplicate filenames
+
+  for (let i = 1; i <= sr.totalPages; i++) {
+    hint.textContent = `Procesando página ${i} / ${sr.totalPages}…`;
+    const single = await PDFLib.PDFDocument.create();
+    const [page] = await single.copyPages(pdfDoc, [i - 1]);
+    single.addPage(page);
+    const bytes = await single.save();
+
+    let name = (sr.names[i - 1] || `página-${i}`).trim() || `página-${i}`;
+    if (used[name] !== undefined) { used[name]++; name += `_${used[name]}`; }
+    else used[name] = 0;
+
+    zip.file(`${name}.pdf`, bytes);
+  }
+
+  hint.textContent = 'Comprimiendo…';
+  const blob    = await zip.generateAsync({ type: 'blob' });
+  const zipName = sr.file.name.replace(/\.pdf$/i, '') + '_renombrado.zip';
+  download(blob, zipName);
+  hint.textContent = `✅ ZIP descargado — ${sr.totalPages} PDFs.`;
+}
+const srDownload = guardBtn('btn-sr-dl', _srDownload);
+
+function srClearSel() {
+  sr.selNorm = null;
+  srDrawSelection();
+  srUpdateSelInfo();
+  $('sr-hint').textContent = '🔲 Dibuja un rectángulo sobre la zona con el nombre o número de cada factura';
+  $('btn-sr-reextract').disabled = true;
+}
+
+function srPage(delta) {
+  const next = sr.page + delta;
+  if (next >= 1 && next <= sr.totalPages) srRenderPage(next);
+}
+
+function srClose() {
+  if (sr.jsDoc) { sr.jsDoc.destroy(); sr.jsDoc = null; }
+  sr.file = null; sr.buf = null; sr.pdfDocLib = null;
+  sr.selNorm = null; sr.names = [];
+  $('sr-drop').style.display = 'block';
+  $('sr-work').style.display = 'none';
+  $('sr-pages-list').innerHTML = '';
+}
+
+
+// ══════════════════════════════════════
 // INITIALIZATION
 // ══════════════════════════════════════
 setupDropZone('mg-drop', 'mg-inp', mgAddFiles, true);
 setupDropZone('sp-drop', 'sp-inp', spLoad, false);
 setupDropZone('rn-drop', 'rn-inp', rnAddFiles, true);
+setupDropZone('sr-drop', 'sr-inp', srLoad, false);
+srInitEvents();
 
 // ══════════════════════════════════════
 // AUTH — header status widget
